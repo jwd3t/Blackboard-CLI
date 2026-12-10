@@ -7,23 +7,76 @@ from __future__ import annotations
 import os
 import sys
 import json
+import tempfile
+import unicodedata
 import urllib.parse
 from pathlib import Path
+from typing import Any
 
 # Versión del software
-VERSION = "3.2.0"
+VERSION = "4.0.0"
 
 # Repositorio y Actualizaciones
+REPO_URL = "https://github.com/jwd3t/Blackboard-CLI"
 RELEASES_URL = "https://github.com/jwd3t/Blackboard-CLI/releases/"
 API_LATEST_RELEASE = "https://api.github.com/repos/jwd3t/Blackboard-CLI/releases/latest"
 
-# Rutas de almacenamiento local (la raíz del proyecto es el padre de src/)
+# Rutas de almacenamiento local (portable en repo/ZIP o ~/.blackboard-cli si se instala globalmente)
 BASE_DIR = Path(__file__).resolve().parent.parent
-SESSION_DIR = BASE_DIR / ".session_data"
+
+
+def _resolve_storage_root() -> tuple[Path, Path, Path]:
+    """Resuelve (storage_root, session_dir, default_output_dir) respetando modo portable y BLACKBOARD_HOME."""
+    env_home = os.environ.get("BLACKBOARD_HOME", "").strip()
+    if env_home:
+        root = Path(env_home).expanduser().resolve()
+        return root, root / ".session_data", root / "cuadernos"
+
+    if (BASE_DIR / "src").is_dir() or (BASE_DIR / ".session_data").is_dir():
+        return BASE_DIR, BASE_DIR / ".session_data", BASE_DIR / "cuadernos"
+
+    root = Path.home() / ".blackboard-cli"
+    return root, root / "session_data", Path.home() / "Blackboard-Cuadernos"
+
+
+STORAGE_ROOT, SESSION_DIR, DEFAULT_OUTPUT_DIR = _resolve_storage_root()
 ACTIVE_INSTITUTION_FILE = SESSION_DIR / "active_institution.json"
 UPDATE_CACHE_FILE = SESSION_DIR / "update_check.json"
 OUTPUT_DIR_CONFIG_FILE = SESSION_DIR / "output_dir.json"
-DEFAULT_OUTPUT_DIR = BASE_DIR / "cuadernos"
+
+
+def normalize_text(text: Any) -> str:
+    """Normaliza texto eliminando acentos/diacríticos y espacios para comparaciones insensibles."""
+    if not text:
+        return ""
+    nfkd = unicodedata.normalize("NFKD", str(text))
+    return "".join(c for c in nfkd if not unicodedata.combining(c)).lower().strip()
+
+
+def atomic_write_json(path: Path, data: Any) -> None:
+    """Escribe un archivo JSON de forma atómica (temp + os.replace) para evitar corrupción concurrente."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            dir=str(path.parent),
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+            encoding="utf-8",
+        ) as tmp:
+            json.dump(data, tmp, indent=2, ensure_ascii=False)
+            tmp.flush()
+            tmp_path = Path(tmp.name)
+        os.replace(str(tmp_path), str(path))
+    except Exception:
+        if tmp_path and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except Exception:
+                pass
+        raise
 
 # Instituciones preconfiguradas
 DEFAULT_INSTITUTIONS: dict[str, dict] = {
@@ -184,8 +237,10 @@ def check_for_updates(current_version: str = VERSION, cache_ttl: int = 1800) -> 
             remote_tag = rel.get("tag_name", "")
             html_url = rel.get("html_url", RELEASES_URL)
             SESSION_DIR.mkdir(parents=True, exist_ok=True)
-            with open(UPDATE_CACHE_FILE, "w", encoding="utf-8") as f:
-                json.dump({"checked_at": now, "tag_name": remote_tag, "html_url": html_url}, f)
+            atomic_write_json(
+                UPDATE_CACHE_FILE,
+                {"checked_at": now, "tag_name": remote_tag, "html_url": html_url},
+            )
             if parse_version_tuple(remote_tag) > parse_version_tuple(current_version):
                 return {
                     "latest_version": remote_tag,
@@ -245,8 +300,7 @@ def set_active_institution(inst_id: str, custom_url: str = "", custom_name: str 
             "color": "bright_cyan"
         }
 
-    with open(ACTIVE_INSTITUTION_FILE, "w", encoding="utf-8") as f:
-        json.dump(inst, f, indent=2, ensure_ascii=False)
+    atomic_write_json(ACTIVE_INSTITUTION_FILE, inst)
 
     # Actualizar variables dinámicas
     BASE_URL = inst["base_url"]
@@ -400,8 +454,7 @@ def set_output_dir(new_path: str | Path | None = None, create_dir: bool = True) 
     if create_dir:
         target.mkdir(parents=True, exist_ok=True)
 
-    with open(OUTPUT_DIR_CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump({"output_dir": str(target)}, f, indent=2, ensure_ascii=False)
+    atomic_write_json(OUTPUT_DIR_CONFIG_FILE, {"output_dir": str(target)})
 
     OUTPUT_DIR = target
     return target
@@ -452,6 +505,164 @@ def detect_course_folders(folder: Path) -> list[Path]:
     except Exception:
         pass
     return found
+
+
+def get_operator_skill_source() -> Path | None:
+    """Retorna la ruta al archivo SKILL.md operador global incluido con Blackboard CLI."""
+    candidates = [
+        BASE_DIR / "skills" / "blackboard-cli" / "SKILL.md",
+        Path(__file__).resolve().parent / "skills" / "blackboard-cli" / "SKILL.md",
+    ]
+    for cand in candidates:
+        if cand.exists() and cand.is_file():
+            return cand
+    return None
+
+
+def get_skill_install_targets(home: Path | None = None) -> dict[str, Path]:
+    """Retorna el mapa de destinos estándar para instalar la skill operadora."""
+    user_home = home or Path.home()
+    return {
+        "antigravity": user_home / ".gemini" / "config" / "skills" / "blackboard-cli" / "SKILL.md",
+        "claude": user_home / ".claude" / "skills" / "blackboard-cli" / "SKILL.md",
+        "agents": user_home / ".agents" / "skills" / "blackboard-cli" / "SKILL.md",
+    }
+
+
+def install_operator_skill(
+    target: str = "antigravity",
+    home: Path | None = None,
+    source_path: Path | None = None,
+) -> list[dict]:
+    """
+    Instala la skill operadora blackboard-cli en uno o todos los destinos de agentes IA.
+    Retorna lista de resultados [{target, path, installed}].
+    """
+    src = source_path or get_operator_skill_source()
+    if not src or not src.exists():
+        raise FileNotFoundError("No se encontró el archivo fuente skills/blackboard-cli/SKILL.md")
+
+    targets_map = get_skill_install_targets(home=home)
+    t_key = target.lower().strip()
+    if t_key == "all":
+        selected = list(targets_map.items())
+    elif t_key in targets_map:
+        selected = [(t_key, targets_map[t_key])]
+    else:
+        raise ValueError(f"Destino de skill no válido: {target}. Opciones: antigravity, claude, agents, all")
+
+    content = src.read_text(encoding="utf-8")
+    results = []
+    for name, dest in selected:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(content, encoding="utf-8")
+        results.append({"target": name, "path": str(dest), "installed": True})
+    return results
+
+
+def refresh_installed_skills(home: Path | None = None, source_path: Path | None = None) -> list[str]:
+    """Actualiza automáticamente las copias de la skill blackboard-cli que ya estuvieran instaladas."""
+    src = source_path or get_operator_skill_source()
+    if not src or not src.exists():
+        return []
+    content = src.read_text(encoding="utf-8")
+    refreshed = []
+    for name, dest in get_skill_install_targets(home=home).items():
+        if dest.exists():
+            try:
+                dest.write_text(content, encoding="utf-8")
+                refreshed.append(name)
+            except Exception:
+                pass
+    return refreshed
+
+
+def install_user_path_shim(bin_dir: Path | None = None, update_user_env: bool = True) -> dict:
+    """
+    Crea wrappers ejecutables 'bb' y 'blackboard' apuntando al intérprete Python actual y src/cli.py.
+    En Windows los coloca en %LOCALAPPDATA%\\BlackboardCLI\\bin y los agrega al PATH del usuario.
+    En macOS/Linux los coloca en ~/.local/bin.
+    """
+    cli_script = Path(__file__).resolve().parent / "cli.py"
+    py_exe = Path(sys.executable).resolve()
+
+    if sys.platform == "win32":
+        local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        target_bin = bin_dir or (Path(local_app) / "BlackboardCLI" / "bin")
+        target_bin.mkdir(parents=True, exist_ok=True)
+        shim_body = f'@echo off\r\n"{py_exe}" "{cli_script}" %*\r\n'
+        created = []
+        for cmd_name in ("bb.cmd", "blackboard.cmd"):
+            shim_file = target_bin / cmd_name
+            shim_file.write_text(shim_body, encoding="utf-8")
+            created.append(str(shim_file))
+
+        path_updated = False
+        already_in_path = False
+        if update_user_env:
+            try:
+                import winreg
+                with winreg.OpenKey(
+                    winreg.HKEY_CURRENT_USER,
+                    r"Environment",
+                    0,
+                    winreg.KEY_READ | winreg.KEY_WRITE,
+                ) as key:
+                    try:
+                        current_path, reg_type = winreg.QueryValueEx(key, "Path")
+                    except FileNotFoundError:
+                        current_path, reg_type = "", winreg.REG_EXPAND_SZ
+                    entries = [p.strip() for p in current_path.split(";") if p.strip()]
+                    norm_target = str(target_bin.resolve()).lower()
+                    if any(p.rstrip("\\/").lower() == norm_target.rstrip("\\/") for p in entries):
+                        already_in_path = True
+                    else:
+                        new_path = ";".join(entries + [str(target_bin.resolve())])
+                        winreg.SetValueEx(key, "Path", 0, reg_type, new_path)
+                        path_updated = True
+                        try:
+                            import ctypes
+                            HWND_BROADCAST = 0xFFFF
+                            WM_SETTINGCHANGE = 0x001A
+                            ctypes.windll.user32.SendMessageTimeoutW(
+                                HWND_BROADCAST, WM_SETTINGCHANGE, 0, "Environment", 0x0002, 1000, None
+                            )
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+        return {
+            "bin_dir": str(target_bin.resolve()),
+            "shims": created,
+            "path_updated": path_updated,
+            "already_in_path": already_in_path,
+            "restart_shell_recommended": path_updated,
+        }
+
+    # macOS / Linux
+    target_bin = bin_dir or (Path.home() / ".local" / "bin")
+    target_bin.mkdir(parents=True, exist_ok=True)
+    shim_body = f'#!/usr/bin/env sh\nexec "{py_exe}" "{cli_script}" "$@"\n'
+    created = []
+    for cmd_name in ("bb", "blackboard"):
+        shim_file = target_bin / cmd_name
+        shim_file.write_text(shim_body, encoding="utf-8")
+        try:
+            shim_file.chmod(0o755)
+        except Exception:
+            pass
+        created.append(str(shim_file))
+
+    path_entries = [p.rstrip("/") for p in os.environ.get("PATH", "").split(":") if p]
+    already_in_path = str(target_bin.resolve()).rstrip("/") in path_entries
+    return {
+        "bin_dir": str(target_bin.resolve()),
+        "shims": created,
+        "path_updated": False,
+        "already_in_path": already_in_path,
+        "restart_shell_recommended": not already_in_path,
+    }
 
 
 # Inicialización de variables para compatibilidad directa

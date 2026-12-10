@@ -11,7 +11,7 @@ No necesitas configurar entornos manualmente. El programa incluye gestores autom
 1. **Descarga y descomprime:**
    - Descarga el archivo [Blackboard-CLI.zip](https://github.com/jwd3t/Blackboard-CLI/releases) desde la sección de **Releases** de este repositorio y descomprímelo en cualquier carpeta de tu equipo.
 2. **Ejecutar:**
-   - **En Windows:** Haz doble clic en **`BlackboardCLI-v*.bat`** (ej. `BlackboardCLI-v3.2.0-Windows.bat`).
+   - **En Windows:** Haz doble clic en **`BlackboardCLI-v*.bat`** (ej. `BlackboardCLI-v4.0.0-Windows.bat`).
    - **En Mac:** Haz doble clic en **`BlackboardCLI-v*.command`** (o en la terminal: `./BlackboardCLI-v*.command`).
    - **En Linux:** Abre la terminal en la carpeta y ejecuta **`./BlackboardCLI-v*.sh`**.
    - *Nota de la primera vez:* En su primer arranque, el programa creará automáticamente un entorno virtual aislado (`.venv`) e instalará las librerías necesarias. **No dejará ningún residuo en tu sistema.**
@@ -48,6 +48,48 @@ La CLI cuenta con una experiencia de control híbrido moderna:
 | `[0]` | `exit` | Cierra la aplicación. |
 
 > 💡 **Tip de Navegación:** Dentro de los menús de sincronización puedes escribir **`v`** en cualquier momento para volver a la pantalla anterior sin cerrar el programa.
+
+---
+
+## ⚡ Modo CLI (`bb`) y Skill para Agentes de IA
+
+Además de la interfaz interactiva (TUI) que se abre al ejecutar `bb` sin argumentos, **Blackboard CLI v4.0** funciona como una **CLI completa con subcomandos, salida `--json` y auto-actualización** para que cualquier agente de IA (Antigravity, Claude Code, Cursor, Codex) descargue y consulte tu aula virtual por ti.
+
+### 📋 Prompt para instalar la Skill en tu IA (Copia y pega)
+
+Si usas **Antigravity**, **Claude Code**, **Cursor** o **Codex**, simplemente pega este prompt en tu agente de IA:
+
+```text
+Instala la skill de Blackboard CLI (https://github.com/jwd3t/Blackboard-CLI) en mi entorno para que puedas operar mi aula virtual con el comando `bb`:
+1. Si aún no tengo el repositorio o paquete local, clónalo o instálalo en modo aislado (`pip install -e .` o ejecuta `python src/cli.py setup-path` desde la carpeta donde está Blackboard CLI) para que el comando `bb` quede disponible en mi terminal.
+2. Instala la skill operadora ejecutando `bb skill install --target all` (o copia `skills/blackboard-cli/SKILL.md` a mi carpeta de skills).
+3. Ejecuta `bb status --json` para confirmar que todo quedó funcionando y avísame si necesito iniciar sesión con `bb login`.
+```
+
+### 🚀 Comandos CLI principales (`bb` / `blackboard`)
+
+```bash
+bb                                              # Abre la TUI interactiva completa
+bb status --json                                # Estado de sesión, universidad y carpeta activa
+bb login                                        # Abre el navegador para SSO / 2FA
+bb courses                                      # Lista tus cursos matriculados
+bb sections --course "Redes"                    # Lista unidades y semanas de un curso
+bb sync --all                                   # Sincroniza todos los cursos + AnyDoc .md
+bb sync --course "Redes" --section "Semana 5"   # Actualiza solo una semana específica
+bb agenda --upcoming --days 14                  # Próximos exámenes y entregas (con rúbricas en --json)
+bb announcements --limit 10                     # Últimos comunicados de tus profesores
+bb notebook --course "Calculo"                  # Genera carpeta gemini_notebook/ para NotebookLM
+bb config folder --desktop                      # Apunta tus cuadernos directo al Escritorio
+bb setup-path                                   # Registra `bb` y `blackboard` globalmente en tu PATH
+bb skill install --target antigravity           # Instala la skill operadora (antigravity|claude|agents|all)
+bb update                                       # Descarga e instala la última versión automáticamente
+```
+
+### 🔄 Actualización automática (sin volver a bajar ZIPs)
+
+* Desde terminal: ejecuta **`bb update`** (o `bb update --check` para solo verificar).
+* Desde la TUI: cuando aparezca el aviso **`[u] ✨ update`**, presiona `u` y confirma para actualizar in-place.
+* Tus credenciales (`.session_data/`), tus cuadernos y tu entorno `.venv` se conservan intactos, y tus skills instaladas se refrescan automáticamente.
 
 ---
 

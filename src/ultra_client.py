@@ -5,6 +5,7 @@ Consume los endpoints internos para obtener cursos, carpetas, archivos, anuncios
 from __future__ import annotations
 
 import re
+import sys
 import html
 import json
 import mimetypes
@@ -21,6 +22,7 @@ from config import (
     SUPPORTED_EXTENSIONS,
     get_base_url,
     get_downloads_cache_file,
+    atomic_write_json,
 )
 from auth import get_stored_cookies
 
@@ -90,13 +92,11 @@ class UltraClient:
             self.downloads_cache = {}
 
     def _save_cache(self):
-        """Guarda la caché persistente de archivos descargados."""
+        """Guarda la caché persistente de archivos descargados de forma atómica."""
         if not self.cache_file:
             return
         try:
-            self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.cache_file, "w", encoding="utf-8") as f:
-                json.dump(self.downloads_cache, f, ensure_ascii=False, indent=2)
+            atomic_write_json(self.cache_file, self.downloads_cache)
         except Exception:
             pass
 
@@ -437,7 +437,7 @@ class UltraClient:
                     self._save_cache()
                     return True
         except Exception as e:
-            print(f"Error al descargar {dest_path.name}: {e}")
+            print(f"Error al descargar {dest_path.name}: {e}", file=sys.stderr)
         return False
 
     def download_embedded_file(self, url: str, dest_dir: Path, fallback_name: str = "documento") -> str | None:
@@ -522,5 +522,5 @@ class UltraClient:
                 self._save_cache()
                 return real_name
         except Exception as e:
-            print(f"Error al descargar recurso embebido {fallback_name}: {e}")
+            print(f"Error al descargar recurso embebido {fallback_name}: {e}", file=sys.stderr)
             return None

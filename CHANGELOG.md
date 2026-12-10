@@ -7,6 +7,34 @@ y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
 ---
 
+## [4.0.0] - 2026-12-09
+
+### ✨ Añadido
+- **Arquitectura Híbrida CLI + TUI (`bb` / `blackboard`):**
+  - Ejecutar `bb` (o el lanzador) sin argumentos abre la **TUI interactiva completa** sin cambios.
+  - Nuevo parser CLI completo ([`src/cli_parser.py`](src/cli_parser.py)) y motor headless no interactivo ([`src/cli_headless.py`](src/cli_headless.py)) sin prompts bloqueantes (`Confirm.ask` / `pause`), con salida estructurada **`--json`** pura en `stdout`, logs en `stderr` y códigos de salida semánticos (`0` OK, `1` Error, `2` `AUTH_EXPIRED`, `3` `NOT_FOUND`/`AMBIGUOUS_MATCH`, `4` `CONFIG_REQUIRED`, `5` `NETWORK_ERROR`).
+  - Nuevos subcomandos: `bb status`, `bb login`, `bb logout`, `bb courses`, `bb sections`, `bb agenda --upcoming --days N`, **`bb announcements`** (comunicados de docentes sin sincronizar todo), `bb sync --all | --course --section`, `bb notebook`, `bb config show|institution|folder`, `bb open`.
+  - **Resolución fuzzy sin tildes** de cursos y semanas (acepta códigos, prefijos o nombres parciales, devolviendo candidatos ante ambigüedad).
+  - **Seguimiento delta en `sync`:** Distingue `new_files`, `existing_files_count` y `converted_md_files` en la respuesta JSON.
+- **Motor de Auto-Actualización In-Place ([`src/updater.py`](src/updater.py)):**
+  - Nuevo comando **`bb update [--check] [--force] [--json]`** y actualización interactiva in-place desde **`[u] update`** en la TUI.
+  - Soporta los 3 modos de instalación (**ZIP Portable**, **Git Clone** y **Paquete Python**) con validación anti Zip-Slip, preservación estricta de `.session_data/`, `cuadernos/` y `.venv/`, reinstalación automática de dependencias si cambia `requirements.txt` y auto-refresco de skills instaladas.
+- **Skill Operadora Global para Agentes de IA (`skills/blackboard-cli/SKILL.md`):**
+  - Enseña a Antigravity, Claude Code, Cursor y Codex a operar `bb` de punta a punta (incluyendo manejo seguro de expiración de sesión SSO/2FA).
+  - Nuevos comandos **`bb skill install --target antigravity|claude|agents|all`**, **`bb skill path`** y **`bb setup-path`** para registrar `bb` y `blackboard` globalmente en el `PATH`.
+  - Prompt listo para copiar y pegar añadido al `README.md`.
+- **Empaquetado estándar (`pyproject.toml`) y robustez interna:**
+  - Soporte para `pip install -e .`, `uv tool install .` y `pipx`, con detección automática de almacenamiento portable vs `~/.blackboard-cli` (y variable `BLACKBOARD_HOME`).
+  - Escritura atómica de archivos JSON (`atomic_write_json`) para configuración, cookies y caché de descargas.
+
+### 🐛 Corregido
+- **Lanzadores seguros para CLI y agentes:**
+  - `BlackboardCLI-Windows.bat` ahora resuelve rutas con `%~dp0` y omite `mode con` y `pause` cuando recibe argumentos CLI, propagando el código de salida real.
+  - `BlackboardCLI-macOS.command` y `BlackboardCLI-Linux.sh` corrigen la ruta del primer arranque (`src/cli.py`) y omiten secuencias de redimensionado en modo CLI.
+- **Higiene de `stdout`:** Eliminado `force_terminal=True` forzado en `Console` y movidos errores de descarga de `ultra_client.py` y logs de `auth.py` a `stderr` en modo JSON.
+
+---
+
 ## [3.2.0] - 2026-11-16
 
 ### ✨ Añadido

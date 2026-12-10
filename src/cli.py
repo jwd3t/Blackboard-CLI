@@ -85,7 +85,7 @@ from rich.progress import (
     TimeElapsedColumn
 )
 
-console = Console(force_terminal=True, color_system="truecolor")
+console = Console(color_system="truecolor")
 
 from config import (
     BASE_URL,
@@ -788,15 +788,22 @@ def cmd_logout():
 
 
 def cmd_update(update_info: dict | None = None):
-    """Muestra información de la última versión y abre la página de Releases en el navegador."""
+    """Comprueba e instala automáticamente la última versión desde GitHub Releases (o abre el navegador)."""
     import webbrowser
+    from updater import detect_install_mode, fetch_latest_release, perform_self_update
+
     print_header()
     if update_info is None:
-        update_info = check_for_updates()
+        with console.status("[bold cyan]Consultando última versión en GitHub Releases...[/bold cyan]"):
+            try:
+                update_info = fetch_latest_release()
+            except Exception:
+                update_info = check_for_updates()
 
     target_url = (update_info and update_info.get("url")) or RELEASES_URL
     latest_v = (update_info and update_info.get("latest_version")) or f"v{VERSION}"
     has_update = bool(update_info and update_info.get("has_update"))
+    mode = detect_install_mode()
 
     if has_update:
         panel_title = "[bold bright_green] 🚀 Nueva Versión Disponible [/bold bright_green]"
@@ -808,25 +815,47 @@ def cmd_update(update_info: dict | None = None):
         status_msg = f"[bold green]✔ Ya cuentas con la versión más reciente (v{VERSION}).[/bold green]"
 
     console.print(Panel(
-        f"[bold white]Versión instalada:[/bold white] [bold cyan]v{VERSION}[/bold cyan]\n"
+        f"[bold white]Versión instalada:[/bold white] [bold cyan]v{VERSION}[/bold cyan] [dim](modo: {mode})[/dim]\n"
         f"[bold white]Última versión en GitHub:[/bold white] [bold white]{latest_v}[/bold white]\n"
-        f"[bold white]Estado:[/bold white] {status_msg}\n\n"
-        f"[bold white]Enlace de Releases:[/bold white] [bright_cyan]{RELEASES_URL}[/bright_cyan]\n\n"
-        f"[dim grey70]Abriendo el enlace oficial de descargas en tu navegador web...[/dim grey70]",
+        f"[bold white]Estado:[/bold white] {status_msg}\n"
+        f"[bold white]Enlace de Releases:[/bold white] [bright_cyan]{target_url}[/bright_cyan]",
         title=panel_title,
         title_align="left",
         border_style=border_style,
         box=box.ROUNDED
     ))
 
-    console.print("\n[dim]Abriendo navegador...[/dim]")
-    try:
-        webbrowser.open(target_url)
-    except Exception as e:
-        console.print(f"[yellow]No se pudo abrir el navegador automáticamente: {e}[/yellow]")
+    if has_update:
+        if Confirm.ask(f"\n[bold bright_green]¿Deseas descargar e instalar {latest_v} automáticamente ahora?[/bold bright_green]", default=True):
+            try:
+                with console.status("[bold cyan]Iniciando actualización automática...[/bold cyan]") as st:
+                    res = perform_self_update(progress_callback=lambda m: st.update(f"[bold cyan]{m}[/bold cyan]"))
+                console.print(f"\n[bold green]✔ ¡Actualización completada! ({res['from_version']} ➔ {res['to_version']})[/bold green]")
+                console.print("[dim]   Tus sesiones, configuración y cuadernos se conservaron intactos.[/dim]")
+                if res.get("deps_updated"):
+                    console.print("[dim]   Dependencias de Python actualizadas automáticamente.[/dim]")
+                if res.get("skills_refreshed"):
+                    console.print(f"[dim]   Skills de IA actualizadas: {', '.join(res['skills_refreshed'])}[/dim]")
+                console.print("\n[bold yellow]↻ Cierra y vuelve a abrir Blackboard CLI para usar la nueva versión.[/bold yellow]")
+                timed_pause(4)
+                return
+            except Exception as e:
+                console.print(f"\n[bold red]✖ No se pudo completar la actualización automática:[/bold red] {e}")
+                if Confirm.ask("¿Deseas abrir la página de Releases en el navegador para descargarla manualmente?", default=True):
+                    try:
+                        webbrowser.open(target_url)
+                    except Exception:
+                        pass
+                timed_pause(3)
+                return
 
-    console.print(f"[dim]Enlace directo:[/dim] [bold cyan]{target_url}[/bold cyan]")
-    timed_pause(3)
+    if Confirm.ask("\n¿Deseas abrir la página de Releases en tu navegador?", default=False):
+        try:
+            webbrowser.open(target_url)
+            console.print(f"[dim]Enlace abierto:[/dim] [bold cyan]{target_url}[/bold cyan]")
+        except Exception as e:
+            console.print(f"[yellow]No se pudo abrir el navegador automáticamente: {e}[/yellow]")
+    timed_pause(2)
 
 
 def cmd_open_cuadernos():
@@ -1276,49 +1305,39 @@ def interactive_menu():
                 pass
 
 
-def main():
+def main(argv: list[str] | None = None):
+    args_list = sys.argv[1:] if argv is None else list(argv)
     try:
+        if args_list:
+            from cli_parser import dispatch_cli
+
+            tui_fallbacks = {
+                "sync": cmd_sync,
+                "agenda": cmd_agenda,
+                "courses": cmd_courses,
+                "status": cmd_status,
+                "login": cmd_login,
+                "logout": cmd_logout,
+                "notebook": cmd_notebook,
+                "institucion": cmd_institution,
+                "carpeta": cmd_carpeta,
+                "abrir": cmd_open_cuadernos,
+                "gemini": cmd_open_gemini,
+                "web": cmd_open_web,
+            }
+            exit_code = dispatch_cli(args_list, tui_fallbacks=tui_fallbacks)
+            if exit_code:
+                sys.exit(exit_code)
+            return
+
         setup_terminal_window(120, 40)
         if not is_institution_configured():
-            if len(sys.argv) <= 1 or sys.argv[1].lower() not in ["8", "institucion", "universidad", "university", "inst"]:
-                cmd_institution(is_first_time=True)
-
-        if len(sys.argv) > 1:
-            arg = sys.argv[1].lower()
-            if arg in ["1", "sync"]:
-                cmd_sync()
-            elif arg in ["2", "agenda", "calendar", "examenes"]:
-                cmd_agenda()
-            elif arg in ["3", "courses", "cursos"]:
-                cmd_courses()
-            elif arg in ["4", "status"]:
-                cmd_status()
-            elif arg in ["5", "login"]:
-                cmd_login()
-            elif arg in ["6", "logout"]:
-                cmd_logout()
-            elif arg in ["7", "notebook", "export"]:
-                cmd_notebook()
-            elif arg in ["8", "institucion", "universidad", "university", "inst"]:
-                cmd_institution()
-            elif arg in ["9", "carpeta", "ruta", "ubicacion", "destino", "folder", "dir", "path"]:
-                cmd_carpeta()
-            elif arg in ["update", "actualizar", "version"]:
-                cmd_update()
-            elif arg in ["o", "open", "abrir"]:
-                cmd_open_cuadernos()
-            elif arg in ["g", "gemini", "notebooklm"]:
-                cmd_open_gemini()
-            elif arg in ["w", "web", "aula"]:
-                cmd_open_web()
-            else:
-                console.print(f"[red]Comando desconocido: {arg}[/red]")
-                console.print("Comandos disponibles: login, status, courses, agenda, sync, logout, notebook, institucion, carpeta, update, abrir, gemini, web")
-        else:
-            interactive_menu()
+            cmd_institution(is_first_time=True)
+        interactive_menu()
     except KeyboardInterrupt:
-        console.print("\n\n[dim]👋 Operación cancelada por el usuario. ¡Hasta luego![/dim]\n")
-        sys.exit(0)
+        if hasattr(sys.stdout, "isatty") and sys.stdout.isatty():
+            console.print("\n\n[dim]👋 Operación cancelada por el usuario. ¡Hasta luego![/dim]\n")
+        sys.exit(130)
 
 
 if __name__ == "__main__":

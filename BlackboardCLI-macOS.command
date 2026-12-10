@@ -9,8 +9,10 @@ set -e
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DIR"
 
-# Configurar tamaño de ventana por defecto (120 columnas x 40 líneas)
-printf '\e[8;40;120t' 2>/dev/null || true
+# Configurar tamaño de ventana por defecto solo en modo TUI interactivo (sin argumentos)
+if [ $# -eq 0 ]; then
+    printf '\e[8;40;120t' 2>/dev/null || true
+fi
 
 # 1. Buscar un intérprete de Python 3 adecuado
 PY_CMD=""
@@ -105,4 +107,4 @@ echo "[✓] Entorno virtual listo. Iniciando Blackboard CLI..."
 echo ""
 
 # 6. Iniciar la aplicación
-exec "$VENV_PY" "$DIR/cli.py" "$@"
+exec "$VENV_PY" "$DIR/src/cli.py" "$@"

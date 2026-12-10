@@ -8,8 +8,9 @@ from __future__ import annotations
 import os
 import sys
 import random
-import unicodedata
 from typing import Callable, Any
+
+from config import normalize_text
 
 # Asegurar codificación UTF-8 en consola de Windows con tolerancia de caracteres
 if sys.platform == "win32":
@@ -19,13 +20,6 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-
-def normalize_text(text: Any) -> str:
-    """Normaliza texto eliminando acentos/diacríticos y espacios para comparaciones insensibles."""
-    if not text:
-        return ""
-    nfkd = unicodedata.normalize("NFKD", str(text))
-    return "".join(c for c in nfkd if not unicodedata.combining(c)).lower().strip()
 
 from rich.console import Console
 from rich.table import Table
@@ -45,6 +39,7 @@ TIPS = [
     "El comando [2] agenda te muestra exámenes y tareas ordenados por fecha de entrega.",
     "Presiona [w] para abrir directamente el aula virtual de tu universidad en tu navegador.",
     "Usa [9] carpeta si tienes tus cuadernos en el Escritorio u otra ruta para actualizarlos directo allí.",
+    "También puedes usar Blackboard desde terminal o con IAs: ejecuta 'bb --help' o 'bb update'.",
     "La sincronización inteligente solo descarga archivos nuevos, ahorrando tiempo y datos en disco.",
 ]
 

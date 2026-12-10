@@ -468,7 +468,7 @@ class CourseNotebookOrganizer:
         self._processed_course_files: set[str] = set()
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
-    def sync_all_courses(self, progress_callback=None) -> dict:
+    def sync_all_courses(self, progress_callback=None, convert_anydoc: bool = True) -> dict:
         """Sincroniza todos los cursos activos y genera sus cuadernos."""
         if progress_callback:
             progress_callback("status", "Obteniendo lista de cursos matriculados...")
@@ -482,7 +482,11 @@ class CourseNotebookOrganizer:
             if progress_callback:
                 progress_callback("course_start", course["name"], i, total_courses)
 
-            c_info = self.sync_course(course, progress_callback=progress_callback)
+            c_info = self.sync_course(
+                course,
+                progress_callback=progress_callback,
+                convert_anydoc=convert_anydoc,
+            )
             summary["courses"].append(c_info)
             for ev in c_info.get("evaluations", []):
                 ev["course_name"] = course["name"]
@@ -498,7 +502,13 @@ class CourseNotebookOrganizer:
 
         return summary
 
-    def sync_course(self, course: dict, target_section: dict | None = None, progress_callback=None) -> dict:
+    def sync_course(
+        self,
+        course: dict,
+        target_section: dict | None = None,
+        progress_callback=None,
+        convert_anydoc: bool = True,
+    ) -> dict:
         """
         Sincroniza y organiza un curso en formato cuaderno.
         Si se especifica target_section, sincroniza únicamente esa unidad o semana.
@@ -555,7 +565,8 @@ class CourseNotebookOrganizer:
                 current_relative_path=init_rel,
                 progress_callback=progress_callback,
                 course_name=course_name,
-                course_dir=course_dir
+                course_dir=course_dir,
+                convert_anydoc=convert_anydoc,
             )
         else:
             if progress_callback:
@@ -567,7 +578,8 @@ class CourseNotebookOrganizer:
                 info_dir=dir_info,
                 progress_callback=progress_callback,
                 course_name=course_name,
-                course_dir=course_dir
+                course_dir=course_dir,
+                convert_anydoc=convert_anydoc,
             )
 
         # 4. Generar o actualizar la portada y cuaderno resumen del curso
@@ -580,13 +592,15 @@ class CourseNotebookOrganizer:
         )
 
         # 5. Convertir materiales a Markdown vía AnyDoc (side-by-side) y generar Skill de IA
-        if progress_callback:
-            progress_callback("action", f"[{course_name[:25]}] Convirtiendo materiales a Markdown con AnyDoc...")
-        converted_count = convert_course_materials_to_markdown(course_dir, progress_callback=progress_callback)
-        if converted_count > 0 and progress_callback:
-            progress_callback("log", f"✨ {converted_count} documentos convertidos a Markdown para IA")
+        converted_count = 0
+        if convert_anydoc:
+            if progress_callback:
+                progress_callback("action", f"[{course_name[:25]}] Convirtiendo materiales a Markdown con AnyDoc...")
+            converted_count = convert_course_materials_to_markdown(course_dir, progress_callback=progress_callback)
+            if converted_count > 0 and progress_callback:
+                progress_callback("log", f"✨ {converted_count} documentos convertidos a Markdown para IA")
 
-        generate_course_skill(
+        skill_path = generate_course_skill(
             course_dir=course_dir,
             course=course,
             evaluations=evaluations,
@@ -595,13 +609,34 @@ class CourseNotebookOrganizer:
         if progress_callback:
             progress_callback("log", f"🧠 Skill de IA configurada para el curso (SKILL.md)")
 
+        new_files = [f["path"] for f in downloaded_files if f.get("status") == "new"]
+        existing_files = [f["path"] for f in downloaded_files if f.get("status") == "existing"]
+        converted_md_files = []
+        if convert_anydoc:
+            for f in downloaded_files:
+                lp = Path(f["local_path"])
+                if lp.suffix.lower() in ANYDOC_SUPPORTED_EXTENSIONS and lp.suffix.lower() != ".md":
+                    md_p = lp.with_suffix(".md")
+                    if md_p.exists() and md_p.stat().st_size > 0:
+                        try:
+                            converted_md_files.append(str(md_p.relative_to(self.output_dir)))
+                        except Exception:
+                            converted_md_files.append(str(md_p))
+
         return {
+            "id": course_id,
             "name": course_name,
             "code": course_code,
             "dir": str(course_dir),
+            "notebook_md": str(course_dir / "CUADERNO_CURSO.md"),
+            "skill_md": str(skill_path),
             "evaluations": evaluations,
             "announcements_count": len(announcements),
             "files_count": len(downloaded_files),
+            "new_files": new_files,
+            "existing_files": existing_files,
+            "converted_md_files": converted_md_files,
+            "converted_count": converted_count,
             "downloaded_files": downloaded_files
         }
 
@@ -674,7 +709,8 @@ class CourseNotebookOrganizer:
         current_relative_path: str = "",
         progress_callback=None,
         course_name: str = "",
-        course_dir: Path | None = None
+        course_dir: Path | None = None,
+        convert_anydoc: bool = True,
     ) -> list[dict]:
         """
         Recorre los contenidos. Coloca los archivos directamente en la carpeta actual
@@ -731,9 +767,10 @@ class CourseNotebookOrganizer:
                             "unit": u_num,
                             "week": w_num,
                             "path": str(dest_file.relative_to(self.output_dir)),
-                            "is_info_general": (dest_dir == info_dir)
+                            "is_info_general": (dest_dir == info_dir),
+                            "status": "existing",
                         })
-                        if dest_file.suffix.lower() in ANYDOC_SUPPORTED_EXTENSIONS and dest_file.suffix.lower() != ".md":
+                        if convert_anydoc and dest_file.suffix.lower() in ANYDOC_SUPPORTED_EXTENSIONS and dest_file.suffix.lower() != ".md":
                             convert_to_markdown_anydoc(dest_file)
                         continue
 
@@ -757,9 +794,10 @@ class CourseNotebookOrganizer:
                                 "unit": u_num,
                                 "week": w_num,
                                 "path": str(dest_file.relative_to(self.output_dir)),
-                                "is_info_general": (dest_dir == info_dir)
+                                "is_info_general": (dest_dir == info_dir),
+                                "status": "new",
                             })
-                            if dest_file.suffix.lower() in ANYDOC_SUPPORTED_EXTENSIONS and dest_file.suffix.lower() != ".md":
+                            if convert_anydoc and dest_file.suffix.lower() in ANYDOC_SUPPORTED_EXTENSIONS and dest_file.suffix.lower() != ".md":
                                 convert_to_markdown_anydoc(dest_file)
 
             # 2. Si tiene lecturas o recursos embebidos (ej: documentos de Blackboard con links bbcswebdav)
@@ -814,10 +852,11 @@ class CourseNotebookOrganizer:
                             "unit": u_num,
                             "week": w_num,
                             "path": str((dest_dir / existing_name).relative_to(self.output_dir)),
-                            "is_info_general": (dest_dir == info_dir)
+                            "is_info_general": (dest_dir == info_dir),
+                            "status": "existing",
                         })
                         emb_file = dest_dir / existing_name
-                        if emb_file.suffix.lower() in ANYDOC_SUPPORTED_EXTENSIONS and emb_file.suffix.lower() != ".md":
+                        if convert_anydoc and emb_file.suffix.lower() in ANYDOC_SUPPORTED_EXTENSIONS and emb_file.suffix.lower() != ".md":
                             convert_to_markdown_anydoc(emb_file)
                     continue
 
@@ -847,10 +886,11 @@ class CourseNotebookOrganizer:
                         "unit": u_num,
                         "week": w_num,
                         "path": str((dest_dir / saved_name).relative_to(self.output_dir)),
-                        "is_info_general": (dest_dir == info_dir)
+                        "is_info_general": (dest_dir == info_dir),
+                        "status": "new",
                     })
                     saved_file = dest_dir / saved_name
-                    if saved_file.suffix.lower() in ANYDOC_SUPPORTED_EXTENSIONS and saved_file.suffix.lower() != ".md":
+                    if convert_anydoc and saved_file.suffix.lower() in ANYDOC_SUPPORTED_EXTENSIONS and saved_file.suffix.lower() != ".md":
                         convert_to_markdown_anydoc(saved_file)
                 else:
                     # Fue ignorado (imagen/banner decorativo o no descargable)
@@ -910,6 +950,7 @@ class CourseNotebookOrganizer:
 
                 if content_to_write:
                     try:
+                        existed_doc = doc_path.exists() and doc_path.stat().st_size > 0
                         with open(doc_path, "w", encoding="utf-8") as f:
                             f.write(content_to_write)
                         u_num = parse_unit_number(f"{current_relative_path} {doc_name}") or 0
@@ -922,7 +963,8 @@ class CourseNotebookOrganizer:
                             "unit": u_num,
                             "week": w_num,
                             "path": str(doc_path.relative_to(self.output_dir)),
-                            "is_info_general": (dest_dir == info_dir)
+                            "is_info_general": (dest_dir == info_dir),
+                            "status": "existing" if existed_doc else "new",
                         })
                     except Exception:
                         pass
@@ -937,7 +979,8 @@ class CourseNotebookOrganizer:
                     current_relative_path=next_rel,
                     progress_callback=progress_callback,
                     course_name=course_name,
-                    course_dir=course_dir
+                    course_dir=course_dir,
+                    convert_anydoc=convert_anydoc,
                 )
                 downloaded.extend(sub_downloaded)
 

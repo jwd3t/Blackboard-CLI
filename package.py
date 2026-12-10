@@ -22,13 +22,18 @@ ZIP_NAME = BASE_DIR / f"Blackboard-CLI-v{VERSION}.zip"
 # Archivos base del proyecto
 FILES_TO_INCLUDE = [
     "src/cli.py",
+    "src/cli_parser.py",
+    "src/cli_headless.py",
     "src/terminal_ui.py",
     "src/ultra_client.py",
     "src/organizer.py",
     "src/auth.py",
     "src/config.py",
+    "src/updater.py",
     "src/requirements.txt",
     "src/__init__.py",
+    "skills/blackboard-cli/SKILL.md",
+    "pyproject.toml",
     "README.md",
     "CHANGELOG.md",
     "LICENSE",
